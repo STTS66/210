@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Roode Editor - RuPL</title>
+    <style>
+        :root {
+            --bg-dark: #1e1e1e;
+            --sidebar-bg: #252526;
+            --sidebar-hover: #2a2d2e;
+            --accent: #007acc;
+            --text-main: #d4d4d4;
+            --text-muted: #858585;
+            --border: #3c3c3c;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Consolas', 'Courier New', monospace;
+            background-color: var(--bg-dark);
+            color: var(--text-main);
+            height: 100vh;
+            display: flex;
+            overflow: hidden;
+        }
+
+        /* --- SIDEBAR --- */
+        #sidebar {
+            width: 250px;
+            background-color: var(--sidebar-bg);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            padding: 10px;
+            user-select: none;
+        }
+
+        .brand {
+            font-size: 1.2rem;
+            font-weight: bold;
+            margin-bottom: 20px;
+            color: var(--accent);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+
+        button.primary-btn {
+            background-color: var(--accent);
+            color: white;
+            border: none;
+            padding: 8px 12px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            margin-bottom: 15px;
+            border-radius: 2px;
+        }
+
+        button.primary-btn:hover {
+            opacity: 0.9;
+        }
+
+        #file-list {
+            list-style: none;
+            padding: 0;
+            overflow-y: auto;
+        }
+
+        .file-item {
+            padding: 5px 10px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            font-size: 0.9rem;
+            border-radius: 3px;
+        }
+
+        .file-item:hover {
+            background-color: var(--sidebar-hover);
+        }
+
+        .file-item.active {
+            background-color: #37373d;
+            border-left: 2px solid var(--accent);
+        }
+
+        .icon {
+            margin-right: 8px;
+            font-weight: bold;
+            width: 20px;
+            text-align: center;
+        }
+        
+        .icon-prsh { color: #4ec9b0; }
+        .icon-prshx { color: #ce9178; }
+        .icon-txt { color: #9cdcfe; }
+
+        /* --- EDITOR AREA --- */
+        #main-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+
+        #tabs {
+            height: 35px;
+            background-color: var(--bg-dark);
+            display: flex;
+            align-items: center;
+            padding-left: 10px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        #current-file-name {
+            font-size: 0.9rem;
+            font-style: italic;
+        }
+
+        #editor-container {
+            flex: 1;
+            position: relative;
+        }
+
+        textarea {
+            width: 100%;
+            height: 100%;
+            background-color: var(--bg-dark);
+            color: var(--text-main);
+            border: none;
+            resize: none;
+            padding: 10px;
+            font-family: 'Consolas', monospace;
+            font-size: 16px;
+            line-height: 1.5;
+            outline: none;
+            box-sizing: border-box;
+        }
+
+        /* --- STATUS BAR --- */
+        #status-bar {
+            height: 25px;
+            background-color: var(--accent);
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 10px;
+            font-size: 0.8rem;
+        }
+
+        .unsaved-indicator {
+            display: none;
+            width: 8px;
+            height: 8px;
+            background-color: white;
+            border-radius: 50%;
+            margin-left: 10px;
+        }
+
+        /* Подсветка RuPL (симуляция через CSS классы не сработает в textarea, 
+           но мы сделаем textarea удобным для ввода) */
+    </style>
+</head>
+<body>
+
+    <aside id="sidebar">
+        <div class="brand">ROODE</div>
+        <button class="primary-btn" onclick="openFolder()">📂 Открыть папку</button>
+        <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px;">ПРОВОДНИК</div>
+        <ul id="file-list">
+            <li style="padding: 10px; color: #666;">Нет открытой папки</li>
+        </ul>
+    </aside>
+
+    <main id="main-area">
+        <div id="tabs">
+            <span id="current-file-name">Выберите файл...</span>
+            <div class="unsaved-indicator" id="unsaved-dot"></div>
+        </div>
+        
+        <div id="editor-container">
+            <textarea id="code-editor" spellcheck="false" placeholder="Код RuPL пишется здесь..."></textarea>
+        </div>
+
+        <div id="status-bar">
+            <span id="status-msg">Готов</span>
+            <span id="lang-mode">RuPL</span>
+        </div>
+    </main>
+
+    <script>
+        let currentFileHandle = null;
+        let currentDirHandle = null;
+        let isModified = false;
+
+        const editor = document.getElementById('code-editor');
+        const fileList = document.getElementById('file-list');
+        const fileNameDisplay = document.getElementById('current-file-name');
+        const statusMsg = document.getElementById('status-msg');
+        const unsavedDot = document.getElementById('unsaved-dot');
+
+        // Обработка ввода (отслеживание изменений)
+        editor.addEventListener('input', () => {
+            if (!isModified && currentFileHandle) {
+                isModified = true;
+                fileNameDisplay.innerText += " *";
+                statusMsg.innerText = "Не сохранено";
+            }
+        });
+
+        // Горячая клавиша Ctrl+S для сохранения
+        document.addEventListener('keydown', e => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+                e.preventDefault();
+                saveCurrentFile();
+            }
+        });
+
+        // 1. Открытие папки
+        async function openFolder() {
+            try {
+                currentDirHandle = await window.showDirectoryPicker();
+                await listFiles();
+                statusMsg.innerText = "Папка открыта";
+            } catch (err) {
+                console.error(err);
+                statusMsg.innerText = "Отмена выбора папки";
+            }
+        }
+
+        // 2. Чтение файлов в папке
+        async function listFiles() {
+            fileList.innerHTML = '';
+            
+            // Получаем все файлы
+            const entries = [];
+            for await (const entry of currentDirHandle.values()) {
+                if (entry.kind === 'file') {
+                    entries.push(entry);
+                }
+            }
+
+            // Сортировка: сначала PRSH, потом PRSHX, потом остальные
+            entries.sort((a, b) => {
+                const extA = a.name.split('.').pop().toLowerCase();
+                const extB = b.name.split('.').pop().toLowerCase();
+                if (extA === 'prsh') return -1;
+                if (extB === 'prsh') return 1;
+                return 0;
+            });
+
+            // Отображение
+            for (const entry of entries) {
+                const name = entry.name;
+                const ext = name.split('.').pop().toUpperCase();
+                
+                // Фильтр: показываем только нужные файлы
+                if (['PRSH', 'PRSHX', 'TXT'].includes(ext)) {
+                    const li = document.createElement('li');
+                    li.className = 'file-item';
+                    
+                    let icon = '📄';
+                    let iconClass = 'icon-txt';
+                    
+                    if (ext === 'PRSH') {
+                        icon = '{}'; 
+                        iconClass = 'icon-prsh';
+                    } else if (ext === 'PRSHX') {
+                        icon = '+';
+                        iconClass = 'icon-prshx';
+                    }
+
+                    li.innerHTML = `<span class="icon ${iconClass}">${icon}</span> ${name}`;
+                    li.onclick = () => openFile(entry, li);
+                    fileList.appendChild(li);
+                }
+            }
+        }
+
+        // 3. Открытие конкретного файла
+        async function openFile(fileHandle, listItem) {
+            // Проверка на несохраненные изменения
+            if (isModified) {
+                if (!confirm("Есть несохраненные изменения. Открыть другой файл?")) return;
+            }
+
+            // UI обновления
+            document.querySelectorAll('.file-item').forEach(el => el.classList.remove('active'));
+            listItem.classList.add('active');
+
+            currentFileHandle = fileHandle;
+            const file = await fileHandle.getFile();
+            const text = await file.text();
+
+            editor.value = text;
+            fileNameDisplay.innerText = file.name;
+            isModified = false;
+            statusMsg.innerText = "Файл загружен";
+            
+            // Адаптация под расширения (память пользователя)
+            const ext = file.name.split('.').pop().toUpperCase();
+            if (ext === 'PRSH') {
+                document.getElementById('lang-mode').innerText = "RuPL (Main)";
+                editor.placeholder = "Пишите код прошивки здесь...";
+            } else if (ext === 'PRSHX') {
+                document.getElementById('lang-mode').innerText = "RuPL (Extension)";
+                editor.placeholder = "Здесь пишутся дополнения к прошивке...";
+            } else {
+                document.getElementById('lang-mode').innerText = "Text";
+            }
+        }
+
+        // 4. Сохранение файла
+        async function saveCurrentFile() {
+            if (!currentFileHandle) return;
+
+            try {
+                const writable = await currentFileHandle.createWritable();
+                await writable.write(editor.value);
+                await writable.close();
+
+                isModified = false;
+                fileNameDisplay.innerText = currentFileHandle.name; // Убираем звездочку
+                statusMsg.innerText = "Файл сохранен";
+                
+                // Эффект вспышки для подтверждения
+                editor.style.backgroundColor = "#252526";
+                setTimeout(() => editor.style.backgroundColor = "", 100);
+            } catch (err) {
+                console.error(err);
+                statusMsg.innerText = "Ошибка сохранения!";
+            }
+        }
+    </script>
+</body>
+</html>
